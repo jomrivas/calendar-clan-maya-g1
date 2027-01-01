@@ -414,7 +414,7 @@ El Manual VAAL y otros documentos son de la Asociación de Scouts de El Salvador
 | # | Decisión | Propuesta | Alternativa |
 |---|---|---|---|
 | D1 | ¿Dónde vive PaddleOn? | Módulo de este portal: un solo login, roles y asistencia ya conectados | App aparte: independiente, pero duplica usuarios y mantenimiento |
-| D2 | Insignias VAAL | Iniciar con colores, como la ficha 4.1, y pasar a estrellas cuando el clan confirme la equivalencia; es un cambio de catálogo | Estrellas desde el inicio, según el manual 2024; obliga a reescribir 7 requisitos (1.3, 2.6, 3.6, 3.7, 4.6, 5.8 y el texto de 1.5) |
+| D2 | Insignias VAAL | Iniciar con colores, como la ficha 4.1, y pasar a estrellas cuando el clan confirme la equivalencia; es un cambio de catálogo | Estrellas desde el inicio, según el manual 2024; obliga a reescribir 6 requisitos (1.3, 2.6, 3.6, 3.7, 4.6 y 5.8) |
 | D3 | % de avance | Sobre obligatorios; el resto aparte | Sobre el total, como la ficha 4.1 |
 | D4 | Quién valida | `admin` y `super_admin` | Solo `super_admin` |
 | D5 | Autoevaluación personal | Privada; el Rover decide compartirla | Siempre visible para la dirigencia |
