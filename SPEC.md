@@ -71,7 +71,7 @@ VIEW semester_attendance     (security_invoker) → % por usuario del semestre a
 | **3. Reportes** | `/admin/reportes` (KPIs, 3 gráficos, matriz, registros, filtros) + exportar a Excel (clan y rover) | ✅ Listo |
 | **4. UI Clan Maya** | Tokens de marca, Poppins/Lato auto-hospedadas, greca, login y sidebar nuevos, favicon; 0 violaciones WCAG 2.1 AA (axe) | ✅ Listo |
 | **5. QA** | Suite E2E con Playwright (POM): login, marcar, corte, permisos por rol, exportación | 🔜 |
-| **6. Progresión Rover** | Módulo de progresión personal y seguimiento del dirigente (ver §7) | 📝 Propuesta, sin aprobar |
+| **6. PaddleOn** | Progresión Rover: ruta, proyecto de vida y seguimiento del dirigente (ver §7) | 📝 Propuesta v2, sin aprobar |
 
 ### Paleta de marca (para Fase 4)
 
@@ -147,233 +147,284 @@ Fuente de verdad: el sitio del clan (`clan-maya-g1.netlify.app`) — mismos colo
 | RLS con `auth.uid()` evaluado por fila | `(select auth.uid())` → evaluado una vez por consulta |
 | `.env` versionado y código muerto de Lovable | `.env.example` y código muerto eliminado; 43 → 15 componentes UI |
 
-## 7. Progresión Rover
+## 7. PaddleOn — Progresión Rover
 
-> **Estado: PROPUESTA — pendiente de aprobación de Mauricio.** 2026-12-30. No hay migraciones ni código de este módulo.
-> `⏳ PENDIENTE` = contenido que define Mauricio con su material (guía Rover, Excel de seguimiento).
+> **Estado: PROPUESTA v2 — pendiente de aprobación de Mauricio.** 2027-01-01. No hay migraciones ni código de este módulo.
+> Reemplaza la v1 (2026-12-30, commit `3a24043`), escrita antes de conocer la documentación del plan.
 
-**Objetivo:** que cada Rover lleve su progresión personal en la app (autoevaluación, objetivos, proyectos) y que la dirigencia valide y dé seguimiento, junto con la asistencia. Retoma la Bitácora Digital Clan Maya.
+**Objetivo:** una herramienta sencilla para que cada Rover sepa en qué etapa está, qué le falta y qué sigue, y para que la dirigencia acompañe y valide sin llenar hojas aparte.
 
-**Fuera de alcance:** notificaciones por correo, integración con la plataforma de inscripciones GS1 (bases separadas), app móvil nativa.
+**Principios**
 
-### 7.1 Punto de partida: esquema real
-
-| Se asumía | Real en el repo | Efecto en el diseño |
-|---|---|---|
-| `asistencias`, `feriados` | `attendances`, `holidays_sv` | Tablas nuevas en inglés, textos y enums en español, como las actuales |
-| `nombre_completo`, `activo` | `full_name`, `is_active` (+ `email`, `created_at`) | — |
-| `presente / permiso / ausente` | `'Asistió' / 'Permiso' / 'No Asistió'` | — |
-| No mencionada | `app_settings` (corte) y rutas `/admin/holidays`, `/signup` | — |
-| Umbral 75% en la vista SQL | La vista solo calcula el %; el 75% está en `src/lib/reports.ts` | El Excel nuevo reutiliza esa constante |
-| Reportes con service role | Reportes usan el JWT del usuario + RLS; service role solo en el CRUD de usuarios | Progresión también usa JWT + RLS |
-| Máx. 2 admin como regla de datos | Solo se valida en la server function, no en la BD | Sin cambios |
-| `admin` administra | `admin` hoy **solo lee**; todas las escrituras son de `super_admin` | Validar progresión será su primer permiso de escritura |
-
-Dos hallazgos que condicionan los permisos:
-- **`is_active` no bloquea nada en la BD.** Un usuario inactivo todavía puede iniciar sesión y escribir su asistencia. Las tablas nuevas sí lo exigen para escribir.
-- **`profiles_update` deja al Rover editar su fila** y el trigger solo protege `email` e `is_active`. Una columna `profiles.etapa_actual_id` le permitiría ascenderse solo vía API (ver decisión D1).
-
-### 7.2 Módulos
-
-| # | Módulo | Rover | Dirigencia |
-|---|---|---|---|
-| 1 | Asistencia (existente) | Sin cambios | Sin cambios; se agrega el calendario de actividades |
-| 2 | Progresión | Se autoevalúa, adjunta evidencia y envía a revisión | Valida o devuelve con comentario; asigna etapa |
-| 3 | Objetivos y proyectos | CRUD de lo propio, evidencias | Solo lectura |
-| 4 | Seguimiento | Ve solo las notas compartidas con él | Escribe notas privadas o compartidas |
-| 5 | Panel del dirigente | — | Avance por Rover, bandeja de validaciones, Excel combinado |
-| 6 | Guía Rover | Consulta etapas y competencias | Igual |
-
-**Dónde queda cada elemento de la Bitácora:**
-
-| Elemento | Se modela como |
+| Principio | Cómo se cumple |
 |---|---|
-| Etapas de progresión | `stages` + `rover_stages` |
-| Campamento de Soledad | Competencia de tipo `Hito` en su etapa; la fecha del campamento, en `activities` |
-| Proyecto de Vida | `projects` con tipo `Proyecto de vida` |
-| Insignias de servicio | Competencia de tipo `Insignia` (puede no tener etapa) |
-| Eventos distritales y nacionales | `activities` por tipo (participación por Rover: ver D5) |
-| Autoevaluación + validación | Flujo de `rover_progress` |
+| El Rover es protagonista; el dirigente acompaña | El Rover registra y envía; la dirigencia valida, devuelve y comenta |
+| Simple | Tres pantallas para el Rover y dos para la dirigencia |
+| Cambios sin tocar código | Etapas, requisitos, objetivos, insignias y preguntas son **datos**, no código (7.4) |
+| Datos mínimos | No se copian los datos personales sensibles del Excel actual (7.7) |
 
-**Flujo de una competencia** (sin fila = *Pendiente*):
+**Fuera de alcance:** notificaciones por correo, integración con la plataforma de inscripciones GS1 (bases separadas), app móvil nativa, evaluación de las ~100 habilidades del Manual VAAL.
+
+**PaddleOn** es el nombre clave. Vive dentro de este portal: comparte usuarios, roles y asistencia.
+
+### 7.1 Fuentes y reglas del plan
+
+| Fuente (Google Drive) | Qué aporta |
+|---|---|
+| **4.1 Ficha de seguimiento** (Mauricio) | **Base del módulo:** 48 requisitos, categorías, obligatoriedad, estados y resumen por etapa |
+| 2 Resumen ejecutivo (Mauricio), 1 Esquema, `00` Plan, infografías `01` y `02` | Etapas, tres pilares, salida voluntaria en Transformación |
+| 3 Control del dirigente | Historial: VAAL, competencias, cargos, ceremonias, programas mundiales, horas de servicio |
+| 6 Proyecto de vida + `02` El proyecto personal de vida | Línea de tiempo anual, códigos y contenido mínimo de cada proyecto |
+| 6.1 Guía de autoevaluación (Clan Maya) | Preguntas de autoconocimiento, metas SMART, compromiso |
+| Objetivos terminales, Campos prioritarios, Infografía de competencias | 35 objetivos en 6 áreas, 4 campos, 6 campos de competencia |
+| 5 Manual VAAL (2024) | Insignia pentagonal con 0 a 3 estrellas |
+
+**Requisitos de la ficha 4.1**
+
+| Etapa | Total | Obligatorios | Deseables | Opcionales |
+|---|---|---|---|---|
+| 1. El Llamado | 8 | 8 | 0 | 0 |
+| 2. Compromiso | 13 | 10 | 2 | 1 |
+| 3. Navegación | 10 | 8 | 2 | 0 |
+| 4. Transformación | 8 | 5 | 2 | 1 |
+| 5. Retribución | 9 | 6 | 1 | 2 |
+| **Total** | **48** | **37** | **7** | **4** |
+
+La Partida no tiene requisitos: se registra como cierre, con fecha de despedida.
+
+**Diferencias entre fuentes por resolver**
+
+| # | Diferencia | Propuesta |
+|---|---|---|
+| C1 | La ficha y el control del dirigente usan insignias VAAL por color (amarilla, verde, azul, roja); el Manual vigente desde el 6-mar-2024 usa una insignia con 0, 1, 2 o 3 estrellas y deja sin validez las versiones anteriores | Ver D2. No encontré una tabla oficial de equivalencias |
+| C2 | Metas del 2.º proyecto: 3 en las fichas 4 y 4.1; 5 en el manual del proyecto personal y en la infografía `02` | Dejar 3 (base 4.1); es un dato editable |
+| C3 | La ficha 4 llama «tercero» al proyecto de Transformación; la 4.1 y el manual dicen 4.º | 4.º |
+| C4 | La ficha 4.1 pide en 3.1 llevar un ahijado hasta su Compromiso; la ficha 4 no, la infografía `02` sí | Mantener la 4.1 |
+
+### 7.2 Experiencia
+
+**Rover**
+
+| Pantalla | Responde a | Contenido |
+|---|---|---|
+| **Mi ruta** `/ruta` | ¿Dónde estoy y qué me falta? | Camino de 5 etapas, avance de la actual, requisitos por categoría, siguiente paso sugerido |
+| **Mi proyecto de vida** `/proyecto` | ¿Qué me propongo este año? | Línea de tiempo del año, metas, actividades, proyectos, competencias; autoevaluación |
+| **Mis logros** `/logros` | ¿Qué he conseguido? | Insignias, competencias, cargos, horas de servicio, ceremonias |
 
 ```
-Pendiente ─► En progreso ─► En revisión ─► Validada (bloqueada para el Rover)
-                 ▲               │             │
-                 │               ▼             │ solo dirigencia, con comentario
-                 └────────── Devuelta ◄────────┘
+┌ Mi ruta ─────────────────────────────┐
+│  ●────●────◉────○────○               │
+│ Llam. Comp. Nav. Transf. Retr.       │
+│                                      │
+│ Navegación          5 de 8 oblig.    │
+│ ███████████░░░░░░░  63 %             │
+│ + 1 de 2 deseables                   │
+│                                      │
+│ Siguiente: 3.5 Segunda competencia   │
+│                                      │
+│ [Pendientes] [En revisión] [Hechos]  │
+│ ○ 3.2 Charla «Rema tu propia canoa»  │
+│ ◔ 3.9 Proyecto en campo prioritario  │
+└──────────────────────────────────────┘
 ```
+
+Cada requisito abre una ficha con el texto, la evidencia sugerida, una nota, los adjuntos o enlaces y un solo botón: *Enviar a revisión*.
+
+**Dirigencia**
+
+| Pantalla | Contenido |
+|---|---|
+| **Clan** `/admin/clan` | Bandeja *Por validar* y lista de Rovers: etapa, avance, asistencia, último movimiento, alertas |
+| **Ficha del Rover** `/admin/clan/$userId` | Ruta, proyecto de vida, logros, notas, cierre de etapa, exportar |
+| **Catálogos** `/admin/catalogos` (super_admin) | Editar requisitos, objetivos, insignias y listas |
+
+- **Menú:** se agrupa en *Mi espacio* y *Dirigencia* para no mostrar todos los enlaces juntos.
+- **Alertas:** requisitos en revisión, 90 días sin movimiento, preparación de la despedida a partir de los 21 años y 9 meses (regla del control actual).
+- **Móvil primero**, identidad de §5.2, WCAG 2.1 AA. El estado nunca se comunica solo con color.
+
+**Flujo de un requisito** (sin fila = *Pendiente*)
+
+```
+Pendiente ─► En progreso ─► En revisión ─► Completado (bloqueado para el Rover)
+                 ▲               │              │
+                 │               ▼              │ solo dirigencia, con comentario
+                 └────────── Devuelto ◄─────────┘
+```
+
+Son los estados de la ficha 4.1, más *En revisión* y *Devuelto*, necesarios para que la validación ocurra en la app.
+
+**Avance y cierre de etapa**
+- `% de etapa = obligatorios completados / obligatorios de la etapa`. Deseables y opcionales se muestran aparte, para que no impidan llegar al 100 %. El Excel conserva también el % total de la ficha 4.1.
+- El cierre no es automático: al completar los obligatorios la app lo sugiere y la dirigencia registra fecha de insignia, sinodal y observaciones, como en la ficha.
+- Cerrar con obligatorios pendientes exige escribir el motivo.
 
 ### 7.3 Roles y permisos
 
 | Acción | `user` | `admin` | `super_admin` |
 |---|---|---|---|
-| Leer catálogos y actividades | ✅ | ✅ | ✅ |
+| Leer catálogos | ✅ | ✅ | ✅ |
 | Editar catálogos | — | — | ✅ |
-| Crear y editar actividades | — | ✅ | ✅ |
-| Leer progresión, objetivos, proyectos, evidencias | Lo propio | Todo el clan | Todo el clan |
-| Autoevaluar, objetivos, proyectos, evidencias | Lo propio | Lo propio | Lo propio |
-| Validar, devolver, asignar etapa | — | ✅ salvo a sí mismo | ✅ salvo a sí mismo |
-| Notas de seguimiento | Lee las compartidas | Lee y crea; edita las suyas | Lee y crea; edita las suyas |
+| Leer ruta, proyecto de vida, logros, evidencias | Lo propio | Todo el clan | Todo el clan |
+| Registrar avance, proyecto de vida, evidencias | Lo propio | Lo propio | Lo propio |
+| Autoevaluación personal | Lo propio; decide si la comparte | Solo la compartida | Solo la compartida |
+| Validar, devolver, cerrar etapa, registrar logros | — | ✅ salvo a sí mismo | ✅ salvo a sí mismo |
+| Notas de seguimiento | Lee las compartidas | Lee todas; edita las suyas | Lee todas; edita las suyas |
 
-- **Nadie se valida a sí mismo**, tampoco un dirigente que también progresa.
-- La dirigencia puede registrar una competencia como `Validada` sin envío previo, para cargar el histórico.
-- Solo cuentan como Rovers en progresión quienes tienen etapa asignada; así no aparecen dirigentes sin progresión propia.
+- **Nadie se valida a sí mismo**, tampoco un dirigente que progresa.
+- La dirigencia puede marcar `Completado` sin envío previo, para cargar el histórico.
+- **Padrino/madrina y sinodal** se registran como dato. No dan permisos en esta versión.
+- Solo aparecen en la lista del clan quienes tienen ficha Rover.
 
-### 7.4 Esquema de base de datos
+### 7.4 Base de datos
 
-```
-stages 1─N competencies N─1 growth_areas 1─N personal_goals N─1 profiles
-stages 1─N rover_stages N─1 profiles
-competencies 1─N rover_progress N─1 profiles 1─N projects
-rover_progress 1─N evidences N─1 projects        (una evidencia pertenece a uno de los dos)
-profiles 1─N leader_notes (rover) · profiles 1─N leader_notes (autor)
-activities (independiente; se cruza con attendances por fecha)
-```
+#### Qué se cambia sin programar
 
-Todas llevan `id uuid PK`, `created_at` y `updated_at`. FK a `profiles` con `ON DELETE CASCADE` cuando es el dueño y `SET NULL` cuando es autor o validador, para que borrar a un dirigente no borre validaciones.
+| Cambio | Se hace en |
+|---|---|
+| Agregar, corregir o retirar un requisito; cambiar su obligatoriedad | Catálogo `requirements` |
+| Cambiar el mínimo de un proyecto personal (p. ej. 3 a 5 metas) | `requirements.min_items` |
+| Cambiar insignias VAAL de color a estrellas, agregar un programa mundial o un cargo | Catálogo `catalog_items` |
+| Cambiar las preguntas de autoevaluación | Catálogo `catalog_items` |
+| Agregar un tipo de registro, un estado o una pantalla | **Requiere código** |
+
+#### Tablas
+
+Nombres en inglés y textos y enums en español, como las actuales. Todas llevan `created_at` y `updated_at`; `id uuid PK` salvo `rover_files`.
 
 **Catálogos**
 
-| Tabla (nombre propuesto por Mauricio) | Columnas | Reglas |
+| Tabla | Columnas | Reglas |
 |---|---|---|
-| `growth_areas` (área) | `code` UNIQUE, `name`, `sort_order` | Compartida por competencias y objetivos |
-| `stages` (etapas) | `code` UNIQUE, `name`, `description`, `sort_order` UNIQUE, `is_active` | |
-| `competencies` (competencias) | `code` UNIQUE, `stage_id` FK, `area_id` FK, `kind`, `title`, `description`, `sort_order`, `is_active` | FK `RESTRICT`; `stage_id` obligatorio salvo en `Insignia`. Se retira con `is_active=false`, no se borra |
+| `stages` | `code` UNIQUE, `name`, `description`, `sort_order` UNIQUE, `is_active` | 5 etapas |
+| `requirements` | `code` UNIQUE (`3.10`), `stage_id` FK, `category_id` FK, `obligation`, `title`, `evidence_hint`, `min_items` jsonb, `sort_order`, `is_active` | 48 filas. Se retira con `is_active = false`; no se borra si tiene avances. `sort_order` evita que 2.10 quede antes de 2.2 |
+| `growth_areas` | `code` UNIQUE, `name`, `sort_order` | 6 áreas |
+| `terminal_objectives` | `code` UNIQUE (`CO_ESFIS`), `area_id` FK, `name`, `description`, `is_active` | 35 filas: 6 + 6 + 6 + 5 + 7 + 5 |
+| `catalog_items` | `kind`, `code`, `name`, `description`, `color`, `sort_order`, `is_active` | UNIQUE (`kind`,`code`). Una tabla para todas las listas cortas: categoría, campo prioritario, VAAL, campo de competencia, programa mundial, cargo, ceremonia, pregunta |
+
+`min_items` indica el contenido mínimo de un proyecto personal: `{"plan": 1, "ME": 3, "AC": 2, "VA": 1}`. La app muestra «2 de 3 metas»; decide la dirigencia.
 
 **Progresión**
 
 | Tabla | Columnas | Reglas |
 |---|---|---|
-| `rover_stages` (reemplaza `etapa_actual_id`) | `user_id` FK, `stage_id` FK, `started_on`, `completed_on`, `recorded_by` FK | UNIQUE (`user_id`,`stage_id`); índice único parcial: una sola etapa abierta por Rover |
-| `rover_progress` (progresion_rover) | `user_id` FK, `competency_id` FK, `status`, `self_assessment`, `leader_feedback`, `submitted_at`, `validated_by` FK, `validated_at` | UNIQUE (`user_id`,`competency_id`); UNIQUE (`id`,`user_id`) para la FK de evidencias |
+| `rover_files` | `user_id` PK/FK, `joined_on`, `birth_date`, `mentor_name`, `farewell_on`, `farewell_reason` | Cabecera de la ficha 4.1. La escribe la dirigencia |
+| `rover_stages` | `user_id` FK, `stage_id` FK, `started_on`, `completed_on`, `closed_by` FK, `sinodal_name`, `remarks` | UNIQUE (`user_id`,`stage_id`); una sola etapa abierta por Rover |
+| `rover_progress` | `user_id` FK, `requirement_id` FK, `status`, `fulfilled_on`, `rover_note`, `leader_feedback`, `submitted_at`, `validated_by` FK, `validated_at` | UNIQUE (`user_id`,`requirement_id`) |
 
-**Objetivos, proyectos y seguimiento**
+**Proyecto de vida y logros**
 
 | Tabla | Columnas | Reglas |
 |---|---|---|
-| `personal_goals` (objetivos_personales) | `user_id` FK, `area_id` FK, `title`, `description`, `status`, `target_date`, `completed_on` | |
-| `projects` (proyectos) | `user_id` FK, `title`, `kind`, `description`, `status`, `starts_on`, `ends_on` | UNIQUE (`id`,`user_id`) |
-| `evidences` (evidencias) | `user_id` FK, `project_id`, `progress_id`, `storage_path` UNIQUE, `file_name`, `mime_type`, `size_bytes` | Exactamente uno de `project_id` / `progress_id`; FK compuesta (`…_id`,`user_id`) que impide adjuntar a algo ajeno |
-| `leader_notes` (seguimiento_dirigente) | `user_id` FK, `author_id` FK, `noted_on`, `note`, `is_shared` (default `false`) | |
-| `activities` (actividades) | `title`, `kind`, `starts_on`, `ends_on`, `location`, `description`, `created_by` FK | `ends_on >= starts_on` |
+| `life_plans` | `user_id` FK, `number` 1–5, `starts_on`, `ends_on`, `status` | UNIQUE (`user_id`,`number`) |
+| `life_plan_items` | `plan_id` FK, `user_id` FK, `kind`, `title`, `target_date`, `area_id`, `field_id`, `objective_id`, `role`, `status`, `completed_on`, `details` jsonb | Una fila por hito de la línea de tiempo |
+| `self_reviews` | `plan_id` FK UNIQUE, `user_id` FK, `answers` jsonb, `is_shared` (default `false`) | Respuestas de la guía 6.1, por código de pregunta |
+| `rover_records` | `user_id` FK, `item_id` FK, `title`, `occurred_on`, `hours`, `notes`, `recorded_by` FK | Logros reconocidos: VAAL, competencia, cargo, ceremonia, programa mundial, servicio |
 
-**Enums**
+- **Una sola tabla de hitos** cubre metas (ME), actividades (AC), proyectos (PR), competencias (CO) y VAAL (VA), igual que la plantilla 6. El código `PR-SO-NT` se genera a partir del tipo, el área y el campo.
+- `details` guarda los campos propios de cada tipo (meta: cómo, qué aprenderé, evaluación; competencia: evaluador, método, horas; proyecto: objetivo, ODS, resultado), validados con Zod. Agregar un campo no exige migración.
+- **Hito y logro son distintos:** el hito es lo que el Rover planifica; el logro, lo que la dirigencia reconoce.
 
-| Enum | Valores |
-|---|---|
-| `competency_kind` | `Competencia`, `Hito`, `Insignia` |
-| `progress_status` | `En progreso`, `En revisión`, `Validada`, `Devuelta` |
-| `goal_status` | `Activo`, `Cumplido`, `Descartado` |
-| `project_status` | `Idea`, `En curso`, `Finalizado`, `Cancelado` |
-| `project_kind` | `Proyecto de vida`, `Servicio`, `Personal` ⏳ confirmar |
-| `activity_kind` | `Sábado`, `Campamento`, `Servicio`, `Distrital`, `Nacional` ⏳ confirmar |
+**Apoyo**
 
-**Funciones, triggers y vista**
+| Tabla | Columnas | Reglas |
+|---|---|---|
+| `evidences` | `user_id` FK, `progress_id` o `plan_item_id`, `url` o `storage_path`, `file_name`, `mime_type`, `size_bytes` | Exactamente un destino y un origen. FK compuesta con `user_id`: impide adjuntar a algo ajeno |
+| `leader_notes` | `user_id` FK, `author_id` FK, `noted_on`, `note`, `is_shared` (default `false`) | |
+
+**Enums:** `obligation` (Obligatorio, Deseable, Opcional) · `progress_status` (En progreso, En revisión, Completado, Devuelto) · `plan_status` (Borrador, Presentado, En curso, Cerrado) · `plan_item_kind` (ME, AC, PR, CO, VA) · `plan_item_status` (Planificado, En curso, Logrado, Descartado) · `plan_item_role` (Líder, Colíder, Participante, Asesor).
+
+#### Seguridad
 
 | Objeto | Función |
 |---|---|
-| `private.is_active_member(uid)` | El usuario tiene `is_active = true` |
-| `private.can_lead(uid, rover)` | `uid` es admin o super_admin, está activo y no es el propio Rover |
-| Trigger `guard_progress` | RLS no limita columnas: el Rover solo pasa a `En progreso` / `En revisión` (exige autoevaluación); la dirigencia solo a `Validada` / `Devuelta` (exige comentario) y no altera la autoevaluación. `validated_by` y las fechas las pone la BD |
-| `public.advance_rover_stage(user, stage, date)` | Cierra la etapa abierta y abre la siguiente en una transacción. `SECURITY INVOKER`: aplica la RLS de quien llama |
-| Vista `rover_progress_summary` | `security_invoker`. Por Rover: etapa actual, activas, validadas, en revisión, % |
+| `private.is_active_member(uid)` | Exige `is_active = true`. Hoy ese campo no bloquea nada en la BD |
+| `private.can_lead(uid, rover)` | admin o super_admin, activo y distinto del propio Rover |
+| Trigger `guard_progress` | El Rover solo pasa a `En progreso` o `En revisión`; la dirigencia, a `Completado` o `Devuelto` (con comentario). `validated_by` y fechas de validación los pone la BD |
+| RPC `close_stage(...)` | Cierra la etapa y abre la siguiente en una transacción, con la RLS de quien llama |
+| Vista `rover_progress_summary` | `security_invoker`. Avance por Rover y etapa |
 
-`% de etapa = competencias validadas / competencias activas de la etapa actual`. Sin catálogo cargado muestra «—». El avance de etapa no es automático: al 100% la app lo sugiere y la dirigencia decide.
+**RLS** (`TO authenticated`; `anon` sin acceso)
 
-**Políticas RLS** (`TO authenticated`; `uid` = `(select auth.uid())`; `anon` sin acceso)
+| Tabla | SELECT | INSERT / UPDATE | DELETE |
+|---|---|---|---|
+| Catálogos | Todos | super_admin | super_admin, si no está en uso |
+| `rover_files`, `rover_stages`, `rover_records` | Dueño o dirigencia | `can_lead` | `can_lead`; fichas y etapas, solo super_admin |
+| `rover_progress` | Dueño o dirigencia | Dueño activo si no está `Completado`, o `can_lead` | Dueño, solo `En progreso` |
+| `life_plans`, `life_plan_items` | Dueño o dirigencia | Dueño activo | Dueño activo |
+| `self_reviews` | Dueño, o dirigencia si `is_shared` | Dueño activo | Dueño |
+| `evidences` | Dueño o dirigencia | Dueño activo; sin UPDATE | Dueño, si no respalda algo `Completado` |
+| `leader_notes` | `can_lead`, o dueño si `is_shared` | Autor con `can_lead` | Autor con `can_lead` |
 
-| Tabla | SELECT | INSERT | UPDATE | DELETE |
-|---|---|---|---|---|
-| `growth_areas`, `stages`, `competencies` | `true` | `is_super_admin(uid)` | `is_super_admin(uid)` | `is_super_admin(uid)` |
-| `activities` | `true` | `has_admin_access(uid)` + activo | igual | igual |
-| `rover_stages` | dueño o `has_admin_access(uid)` | `can_lead(uid, user_id)` | `can_lead(uid, user_id)` | `is_super_admin(uid)` y no propia |
-| `rover_progress` | dueño o `has_admin_access(uid)` | dueño activo o `can_lead` | (dueño activo y no `Validada`) o `can_lead` | dueño activo, solo `En progreso` |
-| `personal_goals`, `projects` | dueño o `has_admin_access(uid)` | dueño activo | dueño activo | dueño activo |
-| `evidences` | dueño o `has_admin_access(uid)` | dueño activo y avance no `Validada` | — | dueño activo y avance no `Validada` |
-| `leader_notes` | (dueño y `is_shared`) o `can_lead` | `can_lead` y `author_id = uid` | autor y `can_lead` | autor y `can_lead` |
+**Evidencias**
+- **Audio y video: por enlace** (Drive, YouTube no listado). **Documentos e imágenes: archivo** PDF, JPG, PNG o WebP, hasta 10 MB. Así no se agota el almacenamiento de Supabase.
+- Bucket privado `evidencias`, ruta `{user_id}/{evidence_id}.{ext}`; subida directa desde el navegador y lectura con URL firmada de corta duración.
+- Supabase no permite borrar un usuario de Auth que tenga archivos: `deleteManagedUser` debe vaciar antes su carpeta.
 
-**Storage:** bucket privado `evidencias`, ruta `{user_id}/{evidence_id}.{ext}`.
+**Validación hecha:** el modelo de permisos de la v1 (validación, autovalidación, acceso cruzado, usuario inactivo) pasó 35 de 35 casos en un PostgreSQL local sobre las 4 migraciones reales. Las tablas nuevas de la v2 **no se han probado**; se cubren en 6.1.
 
-| Regla | Detalle |
+### 7.5 Stack
+
+Sin cambios de tecnología: TanStack Start, React 19, Tailwind 4, shadcn/ui, Supabase y Vercel ya cubren lo necesario. Otra app u otro framework duplicaría login, roles y despliegue.
+
+| Archivo | Contenido |
 |---|---|
-| Políticas en `storage.objects` | Subir: solo a la carpeta propia y activo. Leer: dueño o dirigencia. Sobrescribir: no. Borrar: dueño, si no respalda una competencia `Validada` |
-| Subida | Directa del navegador a Storage (Vercel limita el cuerpo de una función a 4.5 MB) |
-| Lectura | URL firmada de corta duración |
-| Límites ⏳ confirmar | PDF, JPG, PNG, WebP; 10 MB por archivo |
-| Borrar un usuario | Supabase no permite borrar un usuario de Auth que tenga archivos en Storage: `deleteManagedUser` debe vaciar antes su carpeta |
+| `progress.functions.ts`, `life-plan.functions.ts`, `catalog.functions.ts` | Server functions con `requireSupabaseAuth` (JWT + RLS) |
+| `progress.ts` | Cálculo de avance, alertas y siguiente paso; puro y con tests |
+| `excel-progress.ts` | Exportaciones |
 
-**Validación del diseño:** prototipo desechable en PostgreSQL 16 local, sobre las 4 migraciones reales: 35 de 35 casos de permisos correctos (autovalidación, acceso cruzado, usuario inactivo, evidencia ajena, borrados). No cubre `activities`, la vista, las políticas de Storage ni los DELETE de catálogos, etapas, avances, objetivos, proyectos y notas; se prueban en la fase 6.1.
+### 7.6 Excel
 
-### 7.5 Rutas y pantallas
+Reutiliza ExcelJS y los estilos de la fase 3. El Excel de asistencia no cambia.
 
-| Ruta | Rol | Contenido |
+| Archivo | Hojas | Reproduce |
 |---|---|---|
-| `/dashboard` (existente) | Todos | + actividad del sábado, si existe |
-| `/progresion` | Todos | Etapa actual y %, competencias por área con estado, autoevaluación, evidencias, comentario del dirigente, historial de etapas, notas compartidas |
-| `/proyectos` | Todos | Mis objetivos y mis proyectos con evidencias |
-| `/guia` | Todos | Guía Rover: etapas y competencias desde el catálogo |
-| `/admin/progresion` | admin+ | Avance por Rover (etapa, %, asistencia, última actividad) y bandeja *Validaciones pendientes* |
-| `/admin/progresion/$userId` | admin+ | Ficha: competencias, objetivos, proyectos, notas, asistencia, asignar etapa |
-| `/admin/actividades` | admin+ | Calendario y CRUD de actividades |
-| `/admin/reportes` (existente) | admin+ | + *Exportar seguimiento* |
+| **Ficha del Rover** | Resumen por etapa y detalle de requisitos · Proyecto de vida · Logros | Fichas 4.1 y 6 |
+| **Control del clan** | Resumen (etapa, avance, asistencia) · Progresión personal · VAAL y competencias · Programas mundiales · Servicio | Control 3, sin la hoja *Generales* completa |
 
-- **Menú:** pasa de 5 a 10 enlaces para un admin; se agrupa en *Mi espacio* y *Administración*.
-- **Código:** `progress.functions.ts`, `projects.functions.ts`, `activities.functions.ts` (server functions con `requireSupabaseAuth`), `progress.ts` (cálculos puros con tests) y `excel-tracking.ts`. Se mantiene la identidad visual de §5.2 y WCAG 2.1 AA.
+- La ficha exportada conserva columnas y orden de la 4.1. Las notas y la autoevaluación no se exportan.
+- Las consultas se paginan: la API de Supabase devuelve 1,000 filas por defecto y 21 Rovers × 48 requisitos ya las superan.
 
-### 7.6 Excel de seguimiento
+### 7.7 Datos personales
 
-Archivo `seguimiento-clan-maya_{desde}_{hasta}.xlsx`. Reutiliza ExcelJS, estilos y `buildReport()`; el Excel de asistencia actual no cambia.
-⏳ PENDIENTE: contrastar columnas y orden con el Excel que hoy lleva el dirigente.
+El control actual incluye religión, discapacidad, si vive con ambos padres, dirección y datos del responsable. **No se migran:** no hacen falta para la progresión y elevan el riesgo ante una filtración. De *Generales* solo entran fecha de nacimiento (alerta de despedida) y fecha de ingreso.
 
-| Hoja | Una fila por | Columnas |
-|---|---|---|
-| *Portada* | — | Período, generado por, filtros, KPIs de asistencia y progresión, leyenda |
-| *Seguimiento* | Rover | Nombre · estado · etapa actual · desde · validadas / total · % etapa · en revisión · % asistencia · en riesgo (< 75%) · objetivos activos · proyectos en curso · última validación |
-| *Matriz asistencia* | Rover | Un sábado por columna (A / P / X / —) |
-| *Matriz progresión* | Rover | Una competencia por columna, agrupadas por etapa: V / R / E / D / — |
-| *Competencias* | Rover × competencia | Etapa · área · competencia · tipo · estado · autoevaluación · comentario · validó · fecha |
-| *Objetivos y proyectos* | Objetivo o proyecto | Rover · tipo · título · área · estado · fecha meta o fin · n.º de evidencias |
-| *Notas* (opcional, apagada por defecto) | Nota | Rover · fecha · autor · nota · compartida |
+El Manual VAAL y otros documentos son de la Asociación de Scouts de El Salvador; el manual exige permiso escrito para reproducirlo. La app enlaza a los documentos y solo muestra los requisitos.
 
-- El período filtra asistencia, notas y actividades; la progresión se exporta al estado actual.
-- Las consultas deben paginarse: la API de Supabase devuelve 1,000 filas por defecto y `rover_progress` crece como Rovers × competencias.
-
-### 7.7 Fases de implementación
+### 7.8 Fases
 
 | Fase | Entregable | Listo cuando |
 |---|---|---|
-| **6.0 Definición** | Decisiones 7.8 y catálogos 7.9 | Mauricio aprueba esta sección |
-| **6.1 Base de datos** | Migraciones, RLS, bucket, seed de catálogos, tipos, tests de permisos | Todos los casos pasan en Supabase **local**; advisors sin avisos |
-| **6.2 Vista del Rover** | `/progresion`, `/guia`, menú agrupado | Un Rover se autoevalúa y envía; no ve datos ajenos |
-| **6.3 Panel del dirigente** | `/admin/progresion`, ficha, notas, asignar etapa | Un admin valida, devuelve y avanza etapa; no a sí mismo |
-| **6.4 Objetivos y proyectos** | `/proyectos`, evidencias, borrado de usuario con archivos | Subir, ver y borrar evidencias según permisos |
-| **6.5 Excel** | *Exportar seguimiento* | Test round-trip y cotejo con el Excel del dirigente |
-| **6.6 Actividades** | `/admin/actividades`, actividad en `/dashboard` | La asistencia sabatina sigue igual |
-| **6.7 QA** | E2E Playwright (POM) del módulo + axe | Flujos por rol en verde, 0 violaciones AA |
+| **6.0 Definición** | Decisiones 7.9 | Mauricio aprueba esta sección |
+| **6.1 Base** | Migraciones, RLS, carga de 48 requisitos y 35 objetivos, tests de permisos | Casos en verde en Supabase **local** |
+| **6.2 Mi ruta** | `/ruta`, evidencias, menú agrupado | Un Rover registra y envía; no ve datos ajenos |
+| **6.3 Panel del clan** | `/admin/clan`, ficha, validación, cierre de etapa, notas, Excel *Ficha del Rover* | Un admin valida, devuelve y cierra etapa; no a sí mismo |
+| | **▲ MVP: la ficha 4.1 funciona de punta a punta** | |
+| **6.4 Proyecto de vida** | `/proyecto`, línea de tiempo, autoevaluación | Un proyecto presentado muestra si cumple los mínimos |
+| **6.5 Logros** | `/logros`, Excel *Control del clan* | Cotejo con el control 3 |
+| **6.6 Catálogos** | `/admin/catalogos` | Se cambia un requisito sin desplegar |
+| **6.7 Ciclo de programa** | Calendario de actividades del clan con pilotos, enlazable a los proyectos de vida | La asistencia sabatina sigue igual |
 
-- **Orden sugerido:** cubrir antes login, marcar asistencia y permisos de la fase 5, como red de regresión.
-- **Entorno:** los Preview de Vercel usan las mismas variables que producción (README §3). Antes de 6.1, desarrollar contra Supabase local y no contra el proyecto real.
-- **Producción:** las migraciones se aplican solo con aprobación explícita y respaldo previo. Todas son aditivas; no modifican tablas existentes.
+- **Cada fase** incluye pruebas E2E (Playwright, POM) por rol y 0 violaciones AA con axe.
+- **Hasta 6.6**, los catálogos se editan desde Supabase.
+- **Entorno:** los Preview de Vercel usan las variables de producción (README §3). Se desarrolla contra Supabase local.
+- **Producción:** las migraciones se aplican solo con aprobación explícita y respaldo previo. Son aditivas: no modifican tablas existentes.
 
-### 7.8 Decisiones por aprobar
+### 7.9 Decisiones por aprobar
 
 | # | Decisión | Propuesta | Alternativa |
 |---|---|---|---|
-| D1 | Etapa actual | Tabla `rover_stages`: guarda fechas e historial y el Rover no puede alterarla | `profiles.etapa_actual_id`: más simple, sin historial, obliga a ampliar el trigger de `profiles` |
-| D2 | Actividad ↔ asistencia | Cruce por fecha, sin tocar `attendances`: la actividad es del sábado, no de cada registro | `attendances.activity_id`: repite el dato por Rover y no cubre campamentos fuera de sábado |
-| D3 | Notas del dirigente | Privadas por defecto, con opción de compartir | Siempre visibles o siempre privadas |
-| D4 | Quién valida | `admin` y `super_admin` | Solo `super_admin`, como las escrituras actuales |
-| D5 | Participación por Rover en eventos | Fuera de esta versión; un evento requerido se registra como `Hito` | Tabla `activity_participants` |
+| D1 | ¿Dónde vive PaddleOn? | Módulo de este portal: un solo login, roles y asistencia ya conectados | App aparte: independiente, pero duplica usuarios y mantenimiento |
+| D2 | Insignias VAAL | Iniciar con colores, como la ficha 4.1, y pasar a estrellas cuando el clan confirme la equivalencia; es un cambio de catálogo | Estrellas desde el inicio, según el manual 2024; obliga a reescribir 7 requisitos (1.3, 2.6, 3.6, 3.7, 4.6, 5.8 y el texto de 1.5) |
+| D3 | % de avance | Sobre obligatorios; el resto aparte | Sobre el total, como la ficha 4.1 |
+| D4 | Quién valida | `admin` y `super_admin` | Solo `super_admin` |
+| D5 | Autoevaluación personal | Privada; el Rover decide compartirla | Siempre visible para la dirigencia |
+| D6 | Padrino/madrina | Solo se registra el nombre | Ve el avance de su ahijado (requiere permisos nuevos) |
+| D7 | Alcance inicial | MVP hasta 6.3 y luego ampliar | Todo junto: entrega más tardía |
 
-### 7.9 ⏳ Pendiente de Mauricio
+### 7.10 Pendiente de Mauricio
 
-| Insumo | Formato útil | Bloquea |
-|---|---|---|
-| Etapas: nombres, orden, descripción | Lista ordenada | 6.1 (seed) |
-| Áreas | Lista | 6.1 (seed) |
-| Competencias: etapa, área, tipo, texto | Hoja con una fila por competencia | 6.1 (seed), 6.2 |
-| Contenido de la guía Rover para `/guia` | Documento o extractos, y si puede publicarse en la app | 6.2 |
-| Excel actual del dirigente | Archivo `.xlsx`, sin datos personales si se comparte | 6.5 |
-| Tipos de proyecto y de actividad; límites de archivos | Confirmar 7.4 | 6.1 |
-| Etapa y fecha de inicio de cada Rover, e histórico a cargar | Hoja por Rover | Salida a producción |
+| Insumo | Bloquea |
+|---|---|
+| Decisiones D1–D7 y diferencias C1–C4 | 6.1 |
+| Etapa actual, fecha de ingreso y requisitos ya cumplidos de cada Rover | Salida a producción |
+| Confirmar que los requisitos pueden mostrarse en la app (material de la Asociación) | Salida a producción |
